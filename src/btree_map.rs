@@ -47,16 +47,30 @@ macro_rules! nebtm {
 #[allow(clippy::unsafe_derive_deserialize)]
 #[cfg_attr(
     feature = "serde",
-    derive(Deserialize, Serialize),
-    serde(bound(
-        serialize = "K: Ord + Clone + Serialize, V: Clone + Serialize",
-        deserialize = "K: Ord + Clone + Deserialize<'de>, V: Deserialize<'de>"
-    )),
-    serde(into = "BTreeMap<K, V>", try_from = "BTreeMap<K, V>")
+    derive(Deserialize),
+    serde(bound(deserialize = "K: Ord + Clone + Deserialize<'de>, V: Deserialize<'de>")),
+    serde(try_from = "BTreeMap<K, V>")
 )]
 #[derive(Clone)]
 pub struct NEBTreeMap<K, V> {
     inner: BTreeMap<K, V>,
+}
+
+/// Serializes exactly like the underlying [`BTreeMap`], by reference. Going
+/// through `serde(into = ...)` instead would clone the whole collection on
+/// every serialization and would require the contents to be `Clone`.
+#[cfg(feature = "serde")]
+impl<K, V> Serialize for NEBTreeMap<K, V>
+where
+    K: Ord + Serialize,
+    V: Serialize,
+{
+    fn serialize<Ser>(&self, serializer: Ser) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+    {
+        self.inner.serialize(serializer)
+    }
 }
 
 impl<K, V> NEBTreeMap<K, V>
@@ -711,5 +725,14 @@ mod serde_tests {
         let j = serde_json::to_string(&empty).unwrap();
         let bad = serde_json::from_str::<NEBTreeMap<usize, char>>(&j);
         assert!(bad.is_err());
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+    struct NotClone(u8);
+
+    #[test]
+    fn json_without_clone() {
+        let j = serde_json::to_string(&NEBTreeMap::new(1, NotClone(2))).unwrap();
+        assert_eq!(j, "{\"1\":2}");
     }
 }
