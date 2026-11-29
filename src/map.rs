@@ -49,16 +49,33 @@ macro_rules! nem {
 #[allow(clippy::unsafe_derive_deserialize)]
 #[cfg_attr(
     feature = "serde",
-    derive(Deserialize, Serialize),
+    derive(Deserialize),
     serde(bound(
-        serialize = "K: Eq + Hash + Clone + Serialize, V: Clone + Serialize, S: Clone + BuildHasher",
         deserialize = "K: Eq + Hash + Clone + Deserialize<'de>, V: Deserialize<'de>, S: Default + BuildHasher"
     )),
-    serde(into = "HashMap<K, V, S>", try_from = "HashMap<K, V, S>")
+    serde(try_from = "HashMap<K, V, S>")
 )]
 #[derive(Clone)]
 pub struct NEMap<K, V, S = std::collections::hash_map::RandomState> {
     inner: HashMap<K, V, S>,
+}
+
+/// Serializes exactly like the underlying [`HashMap`], by reference. Going
+/// through `serde(into = ...)` instead would clone the whole collection on
+/// every serialization and would require the contents to be `Clone`.
+#[cfg(feature = "serde")]
+impl<K, V, S> Serialize for NEMap<K, V, S>
+where
+    K: Eq + Hash + Serialize,
+    V: Serialize,
+    S: BuildHasher,
+{
+    fn serialize<Ser>(&self, serializer: Ser) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+    {
+        self.inner.serialize(serializer)
+    }
 }
 
 impl<K, V> NEMap<K, V>
@@ -782,5 +799,14 @@ mod serde_tests {
         let j = serde_json::to_string(&empty).unwrap();
         let bad = serde_json::from_str::<NEMap<usize, char>>(&j);
         assert!(bad.is_err());
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+    struct NotClone(u8);
+
+    #[test]
+    fn json_without_clone() {
+        let j = serde_json::to_string(&NEMap::new(1, NotClone(2))).unwrap();
+        assert_eq!(j, "{\"1\":2}");
     }
 }

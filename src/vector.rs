@@ -75,16 +75,27 @@ macro_rules! nev {
 /// assert_eq!(&"Fëanor", s.first()); // There is always a first element.
 /// assert_eq!(&"Finarfin", s.last()); // There is always a last element.
 /// ```
-#[cfg_attr(
-    feature = "serde",
-    derive(Deserialize, Serialize),
-    serde(bound(serialize = "T: Clone + Serialize")),
-    serde(into = "Vec<T>", try_from = "Vec<T>")
-)]
+#[cfg_attr(feature = "serde", derive(Deserialize), serde(try_from = "Vec<T>"))]
 #[allow(clippy::unsafe_derive_deserialize)] // the non-empty invariant is enforced by the deserialize implementation
 #[derive(Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NEVec<T> {
     inner: Vec<T>,
+}
+
+/// Serializes exactly like the underlying [`Vec`], by reference. Going through
+/// `serde(into = "Vec<T>")` instead would clone the whole vector on every
+/// serialization and would require `T: Clone`.
+#[cfg(feature = "serde")]
+impl<T> Serialize for NEVec<T>
+where
+    T: Serialize,
+{
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        self.inner.serialize(serializer)
+    }
 }
 
 impl<T> NEVec<T> {
@@ -1366,6 +1377,29 @@ mod tests {
             assert_eq!(res, expected_value);
 
             Ok(())
+        }
+
+        #[derive(Debug, Deserialize, Eq, PartialEq, Serialize)]
+        struct NotClone(i32);
+
+        #[test]
+        fn test_round_trip_without_clone() -> Result<(), Box<dyn std::error::Error>> {
+            let mut v = NEVec::new(NotClone(42));
+            v.push(NotClone(777));
+
+            let json = serde_json::to_string(&v)?;
+            assert_eq!(json, "[42,777]");
+
+            let res = serde_json::from_str::<'_, NEVec<NotClone>>(&json)?;
+            assert_eq!(res, v);
+
+            Ok(())
+        }
+
+        #[test]
+        fn test_empty_is_rejected() {
+            let res = serde_json::from_str::<'_, NEVec<NotClone>>("[]");
+            assert!(res.is_err());
         }
     }
 

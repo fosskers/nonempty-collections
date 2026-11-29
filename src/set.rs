@@ -98,16 +98,30 @@ macro_rules! nes {
 #[allow(clippy::unsafe_derive_deserialize)]
 #[cfg_attr(
     feature = "serde",
-    derive(Serialize, Deserialize),
-    serde(bound(
-        serialize = "T: Eq + Hash + Clone + Serialize, S: Clone + BuildHasher",
-        deserialize = "T: Eq + Hash + Deserialize<'de>, S: Default + BuildHasher"
-    )),
-    serde(into = "HashSet<T, S>", try_from = "HashSet<T, S>")
+    derive(Deserialize),
+    serde(bound(deserialize = "T: Eq + Hash + Deserialize<'de>, S: Default + BuildHasher")),
+    serde(try_from = "HashSet<T, S>")
 )]
 #[derive(Clone)]
 pub struct NESet<T, S = std::collections::hash_map::RandomState> {
     inner: HashSet<T, S>,
+}
+
+/// Serializes exactly like the underlying [`HashSet`], by reference. Going
+/// through `serde(into = ...)` instead would clone the whole collection on
+/// every serialization and would require the contents to be `Clone`.
+#[cfg(feature = "serde")]
+impl<T, S> Serialize for NESet<T, S>
+where
+    T: Eq + Hash + Serialize,
+    S: BuildHasher,
+{
+    fn serialize<Ser>(&self, serializer: Ser) -> Result<Ser::Ok, Ser::Error>
+    where
+        Ser: serde::Serializer,
+    {
+        self.inner.serialize(serializer)
+    }
 }
 
 impl<T, S> NESet<T, S> {
@@ -740,5 +754,14 @@ mod serde_tests {
         let j = serde_json::to_string(&empty).unwrap();
         let bad = serde_json::from_str::<NESet<usize>>(&j);
         assert!(bad.is_err());
+    }
+
+    #[derive(Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
+    struct NotClone(u8);
+
+    #[test]
+    fn json_without_clone() {
+        let j = serde_json::to_string(&NESet::new(NotClone(1))).unwrap();
+        assert_eq!(j, "[1]");
     }
 }
